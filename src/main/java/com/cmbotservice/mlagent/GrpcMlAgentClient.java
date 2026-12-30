@@ -5,6 +5,7 @@ import com.cmbotservice.common.LogSanitizer;
 import com.cmbotservice.common.MlAgentCommunicationException;
 import com.cmbotservice.common.MlAgentRejectedException;
 import com.cmbotservice.common.MlAgentUnavailableException;
+import com.cmbotservice.config.MlAgentProperties;
 import com.cmbotservice.mlagent.grpc.v1.AgentRequestContext;
 import com.cmbotservice.mlagent.grpc.v1.AnswerEvent;
 import com.cmbotservice.mlagent.grpc.v1.AnswerPayload;
@@ -49,12 +50,10 @@ import reactor.core.publisher.FluxSink;
  * first-response/idle {@code .timeout()} operator is the one timeout authority, client-agnostic — a
  * second, competing deadline at this layer would just be a redundant knob.
  *
- * <p><b>Authentication:</b> when the request carries a non-blank {@code accessToken}, it is sent as
- * {@code authorization: Bearer <token>} call metadata via per-call {@link
- * BearerTokenCallCredentials} — never in the protobuf request. Otherwise, e.g. in {@code
- * chatbot.security.mode: NONE}, no {@code authorization} header is sent at all, exactly as before.
- * The shared {@link #chatAgentStub} is never modified: {@code withCallCredentials} returns a new
- * stub for that one call, so tokens can't cross between concurrent requests.
+ * <p>An enabled, non-blank Harness token takes precedence over the request access token. The
+ * selected bearer token travels only in per-call authorization metadata. The shared {@link
+ * #chatAgentStub} is never modified: {@code withCallCredentials} returns a new stub for that one
+ * call, so tokens can't cross between concurrent requests.
  *
  * <p>Selected via {@code ml-agent.mode: grpc}; {@link MockMlAgentClient} steps aside automatically
  * ({@code @ConditionalOnProperty} on both, never a runtime check here).
@@ -72,7 +71,12 @@ public class GrpcMlAgentClient implements MlAgentClient {
 
   private final ChatAgentGrpc.ChatAgentStub chatAgentStub;
 
-  public GrpcMlAgentClient(ChatAgentGrpc.ChatAgentStub chatAgentStub) {
+  private final String harnessToken;
+
+  public GrpcMlAgentClient(
+      ChatAgentGrpc.ChatAgentStub chatAgentStub, MlAgentProperties properties) {
+    this.harnessToken =
+        properties.sendHarnessAuthTokenEnabled() ? properties.harnessGrpcAuthToken() : null;
     this.chatAgentStub = chatAgentStub;
   }
 
@@ -81,7 +85,7 @@ public class GrpcMlAgentClient implements MlAgentClient {
     AskCaseManagerRequest protoRequest = toProtoRequest(request);
     return Flux.defer(
             () -> {
-              boolean accessTokenPresent = hasText(request.accessToken());
+              String token = hasText(harnessToken) ? harnessToken : request.accessToken();
               log.info(
                   "GRPC_CALL_STARTED messageId={} rpc=ChatAgent/AskCaseManager target={}"
                       + " historyTurns={} promptLength={} accessTokenPresent={}",
@@ -89,18 +93,14 @@ public class GrpcMlAgentClient implements MlAgentClient {
                   chatAgentStub.getChannel().authority(),
                   protoRequest.getHistoryCount(),
                   protoRequest.getPrompt().length(),
-                  accessTokenPresent);
+                  hasText(request.accessToken()));
               log.info(
-                  "GRPC_CALL_REQUEST messageId={} authorization={} request={}",
+                  "GRPC_CALL_REQUEST messageId={} request={}",
                   request.messageId(),
-                  accessTokenPresent
-                      ? "Bearer " + LogSanitizer.maskSecret(request.accessToken())
-                      : "<none>",
                   toJson(protoRequest));
               ChatAgentGrpc.ChatAgentStub stub =
-                  accessTokenPresent
-                      ? chatAgentStub.withCallCredentials(
-                          new BearerTokenCallCredentials(request.accessToken()))
+                  hasText(token)
+                      ? chatAgentStub.withCallCredentials(new BearerTokenCallCredentials(token))
                       : chatAgentStub;
               return grpcEventFlux(stub, protoRequest);
             })

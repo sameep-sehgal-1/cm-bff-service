@@ -9,6 +9,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.cmbotservice.common.ErrorCode;
 import com.cmbotservice.common.MlAgentRejectedException;
 import com.cmbotservice.common.MlAgentUnavailableException;
+import com.cmbotservice.config.MlAgentProperties;
 import com.cmbotservice.context.RequestContext;
 import com.cmbotservice.mlagent.grpc.v1.AnswerEvent;
 import com.cmbotservice.mlagent.grpc.v1.AnswerPayload;
@@ -63,6 +64,10 @@ class GrpcMlAgentClientTest {
   private final AtomicReference<Metadata> capturedHeaders = new AtomicReference<>();
 
   /** Records the metadata of every incoming call, the way a real auth interceptor would see it. */
+  private boolean harnessEnabled;
+
+  private String harnessToken;
+
   private final ServerInterceptor headerCapture =
       new ServerInterceptor() {
         @Override
@@ -92,7 +97,17 @@ class GrpcMlAgentClientTest {
             .build()
             .start();
     channel = InProcessChannelBuilder.forName(serverName).directExecutor().build();
-    return new GrpcMlAgentClient(ChatAgentGrpc.newStub(channel));
+    MlAgentProperties properties =
+        new MlAgentProperties(
+            "grpc",
+            "localhost",
+            9090,
+            Duration.ofSeconds(5),
+            Duration.ofSeconds(5),
+            org.springframework.util.unit.DataSize.ofMegabytes(1),
+            harnessEnabled,
+            harnessToken);
+    return new GrpcMlAgentClient(ChatAgentGrpc.newStub(channel), properties);
   }
 
   @AfterEach
@@ -485,6 +500,25 @@ class GrpcMlAgentClientTest {
           observer.onNext(DONE);
           observer.onCompleted();
         });
+  }
+
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+    "true, harness-secret, , harness-secret",
+    "true, harness-secret, user-token, harness-secret",
+    "false, harness-secret, user-token, user-token",
+    "true, '   ', user-token, user-token"
+  })
+  void harnessAuthorization(boolean enabled, String configured, String access, String expected)
+      throws IOException {
+    harnessEnabled = enabled;
+    harnessToken = configured;
+    GrpcMlAgentClient client = startStreamingClient();
+
+    client.streamResponse(request(access)).blockLast(Duration.ofSeconds(5));
+
+    assertThat(capturedHeaders.get().getAll(AUTHORIZATION)).containsExactly("Bearer " + expected);
+    assertThat(capturedRequest.get().toString()).doesNotContain("harness-secret");
   }
 
   @Test

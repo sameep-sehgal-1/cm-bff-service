@@ -67,7 +67,9 @@ class ChatOrchestrationServiceTest {
           9090,
           Duration.ofMillis(300),
           Duration.ofMillis(300),
-          DataSize.ofKilobytes(256));
+          DataSize.ofKilobytes(256),
+          false,
+          null);
 
   private ChatOrchestrationService newService(
       CircuitBreaker cb,

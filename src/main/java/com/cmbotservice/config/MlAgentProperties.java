@@ -27,7 +27,14 @@ public record MlAgentProperties(
     @Positive int grpcPort,
     @NotNull Duration firstResponseTimeout,
     @NotNull Duration idleTimeout,
-    @NotNull DataSize grpcMaxInboundMessageSize) {
+    @NotNull DataSize grpcMaxInboundMessageSize,
+    boolean sendHarnessAuthTokenEnabled,
+    String harnessGrpcAuthToken) {
+
+  @Override
+  public String toString() {
+    return "MlAgentProperties[mode=" + mode + ", harnessGrpcAuthToken=<redacted>]";
+  }
 
   public boolean isGrpcMode() {
     return "grpc".equals(mode);
